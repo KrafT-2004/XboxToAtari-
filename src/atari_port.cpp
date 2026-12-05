@@ -4,8 +4,7 @@ AtariPort::AtariPort(const AtariPortPins& pins) : _pins(pins) {}
 
 void AtariPort::begin() {
     const int8_t allPins[] = {
-        _pins.up, _pins.down, _pins.left, _pins.right,
-        _pins.fire, _pins.aux5, _pins.aux9
+        _pins.up, _pins.down, _pins.left, _pins.right, _pins.fire
     };
 
     for (int8_t gpio : allPins) {
@@ -38,8 +37,6 @@ void AtariPort::writeMask(uint8_t mask) {
     setPinState(_pins.left,  (mask & AtariBit::LEFT)  != 0);
     setPinState(_pins.right, (mask & AtariBit::RIGHT) != 0);
     setPinState(_pins.fire,  (mask & AtariBit::FIRE)  != 0);
-    setPinState(_pins.aux5,  (mask & AtariBit::AUX5)  != 0);
-    setPinState(_pins.aux9,  (mask & AtariBit::AUX9)  != 0);
 
     _lastMask = mask;
 }
@@ -48,12 +45,12 @@ void AtariPort::setPinState(int8_t gpio, bool active) {
     if (gpio < 0) return;
 
 #if DB9_DRIVER_ACTIVE_HIGH
-    // Driver inversor externo (ULN2803A / NPN BC547 / MOSFET 2N7000 / PC817):
-    // HIGH no GPIO -> transistor conduz -> pino DB9 vai a GND (pressionado).
+    // Driver inversor externo (NPN BC547 / MOSFET / PC817):
+    // HIGH no GPIO -> conduz -> sinal Atari vai a GND (pressionado).
     digitalWrite(gpio, active ? HIGH : LOW);
 #else
-    // Modo open-drain direto (apenas se garantido que a porta é 3.3V):
-    // LOW puxa para GND; HIGH deixa em alta impedância.
+    // Modo open-drain direto com diodo (Flashback X 3,3 V):
+    // LOW puxa para GND; HIGH deixa em alta impedância (diodo bloqueado).
     digitalWrite(gpio, active ? LOW : HIGH);
 #endif
 }

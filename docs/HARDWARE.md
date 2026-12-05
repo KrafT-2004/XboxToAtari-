@@ -1,146 +1,90 @@
-# Guia de Hardware e Esquema Elétrico
+# Guia de Hardware e Esquema Elétrico (Montagem Interna no Atari Flashback X)
 
-Este documento detalha toda a montagem elétrica segura para conectar o **DOIT ESP32 DEVKIT V4** às **2 portas DB9** do **Atari Flashback X**.
+Este documento detalha a ligação elétrica segura do **ESP32 DevKitC V4** instalado **dentro do gabinete do Atari Flashback X**, conectado em paralelo/direto às 5 linhas digitais da porta esquerda (P1) e às 5 linhas da porta direita (P2), usando apenas **10 diodos**.
 
 ---
 
-## 1. Regras de Segurança (Leia Antes de Ligar!)
+## 1. Regras de Segurança e Alimentação Interna
 
-1. **Lógica 3,3 V com Diodo de Proteção (Padrão do Firmware):** como a placa do Atari Flashback X trabalha em **3,3 V**, podemos acionar os pinos em modo **Open-Drain (`OUTPUT_OPEN_DRAIN`)** usando **1 diodo por linha** com o **cátodo (faixa) voltado para o ESP32**. Isso impede totalmente que o ESP32 retroalimente o Atari quando o console estiver desligado.
-2. **Atenção à queda de tensão (`Vf`) do diodo:**
-   - **Schottky (`BAT85`, `BAT43`, `BAT54` ou `1N5819`) — ideal:** queda de apenas `~0,2–0,3 V`, garantindo nível `LOW` bem folgado em portas CMOS de 3,3 V (`V_IL(max) ≈ 0,8–1,0 V`).
-   - **Silício rápido (`1N4148`) — funciona bem** na maioria das placas 3,3 V (com a baixa corrente do pull-up interno, `Vf ≈ 0,55–0,65 V`). Se algum botão falhar na leitura, troque por Schottky.
-3. **Alimente o ESP32 por fora (cabo USB 5 V):** **não** puxe energia do Pino 7 da porta DB9 do Atari para alimentar o ESP32. O rádio Bluetooth gera picos de 250–400 mA. Deixe o **Pino 7 do DB9 desconectado** e interligue apenas o **GND** (Pino 8 do DB9 ↔ `GND` do ESP32).
-4. **Ordem de ligação:** mantenha o ESP32 alimentado junto ou antes do Atari. Se o Atari ficar ligado com o ESP32 totalmente sem energia, os diodos ESD internos do ESP32 podem fazer os pinos parecerem pressionados (sem risco de dano, mas o jogo pode abrir com botões "segurados").
+1. **Lógica 3,3 V com Diodo de Proteção (`OUTPUT_OPEN_DRAIN`):** a placa do Atari Flashback X trabalha em **3,3 V**. Cada uma das **10 linhas** usa **1 diodo** com o **cátodo (faixa) voltado para o ESP32** e o **ânodo** no sinal do Atari. Isso bloqueia 100% qualquer corrente do ESP32 para o Atari (sem risco de retroalimentação).
+2. **Diodos recomendados:**
+   - **Schottky (`BAT43` ou `1N5819`) — ideal:** queda `Vf ≈ 0,2–0,3 V`, garantindo nível lógico `LOW` bem folgado em entradas CMOS de 3,3 V.
+   - **Alternativa:** `1N4148` (`Vf ≈ 0,55–0,65 V` em corrente baixa de pull-up).
+3. **Alimentação 5 V dentro do gabinete:**
+   - O ESP32 precisa de **5 V** no pino `5V` (ou via cabo USB) com picos de **250–400 mA** no rádio Bluetooth.
+   - Se alimentar o ESP32 a partir da linha de entrada **5 V USB** da própria placa do Flashback X (antes do regulador de 3,3 V do Atari), use uma **fonte externa USB de pelo menos 5 V / 2 A** para alimentar o console + ESP32 com folga e sem quedas de tensão!
+   - Interligue o **`GND`** do ESP32 ao **`GND`** da placa do Atari (mesmo ponto do Pino 8 dos DB9).
+   - **Não** ligue o Pino 7 dos conectores DB9 ao ESP32.
+4. **Posicionamento da antena:** evite colar a antena PCB do ESP32 diretamente sobre planos de cobre/blindagem metálica para manter o alcance Bluetooth ótimo.
 
 ---
 
 ## 2. Lista de Materiais (BOM)
 
-### Itens comuns
-- 1x **DOIT ESP32 DEVKIT V4** (30 ou 38 pinos, módulo ESP-WROOM-32)
-- 2x **Cabos ou conectores DB9 Fêmea** (o console Atari Flashback X tem conectores DB9 Macho)
-  - *Dica:* Cabos extensores de controle de Mega Drive / Atari 9 pinos (com todos os 9 fios ligados internamente!) facilitam muito a montagem.
-- 1x Protoboard ou placa perfurada padrão + jumpers/fios
-- 1x Fonte USB 5 V (carregador de celular comum ≥ 1 A) com cabo Micro-USB para o ESP32
-
-### Interface de saída
-
-#### Opção A — Diodos em Open-Drain (**Padrão do Firmware — `DB9_DRIVER_ACTIVE_HIGH false`**)
-- 12x Diodos Schottky **BAT85** / **BAT43** / **1N5819** *(recomendado pela menor queda `Vf`)* **OU** 12x **1N4148**
-
-#### Opção B — Alternativa com Transistores NPN ou Optoacopladores *(opcional)*
-- Caso queira usar em um Atari 2600 original (5 V) ou ter isolamento total: 12x **BC547** + 12x **1 kΩ** (ou 12x **PC817** + 12x **330 Ω**), alterando `#define DB9_DRIVER_ACTIVE_HIGH true` em [`include/config.h`](../include/config.h).
+- 1x **Placa ESP32 DevKitC V4** (38 pinos, `ESP-WROOM-32D`)
+- 10x **Diodos Schottky `BAT43`** (ou `1N5819`, ou `1N4148`)
+- Fios finos flexíveis (AWG 24–28) e termo-retrátil / fita Kapton para isolamento interno
+- *(Opcional)* 1x LED + 1x resistor `330 Ω` no `GPIO 2` → `GND` se quiser indicador visual de pareamento Bluetooth
 
 ---
 
-## 3. Pinagem do Conector DB9 Fêmea (Cabo do Controle)
+## 3. Tabela de Ligações (Apenas 10 Fios + GND + 5 V)
 
-> **Atenção:** confira os números gravados no plástico do conector DB9! Olhar pelo lado errado inverte os pinos 1↔5 e 6↔9.
+As linhas `AUX5` (Pino 5) e `AUX9` (Pino 9) **não são utilizadas** — todas as funções especiais do Flashback X são acionadas por combinações simultâneas nas 4 linhas direcionais da porta esquerda (P1).
 
-### Vista de FRENTE (olhando para os furinhos que encaixam no Atari):
+### Jogador 1 — Porta Esquerda do Atari (5 canais)
+
+| Sinal Atari | Pino DB9 (P1) | GPIO do ESP32 | Diodo (faixa p/ ESP32) |
+| :--- | :---: | :---: | :--- |
+| **UP** | Pino 1 | `GPIO 32` | `P1 Pino 1 ──▶|── GPIO 32` |
+| **DOWN** | Pino 2 | `GPIO 33` | `P1 Pino 2 ──▶|── GPIO 33` |
+| **LEFT** | Pino 3 | `GPIO 25` | `P1 Pino 3 ──▶|── GPIO 25` |
+| **RIGHT** | Pino 4 | `GPIO 26` | `P1 Pino 4 ──▶|── GPIO 26` |
+| **FIRE** | Pino 6 | `GPIO 27` | `P1 Pino 6 ──▶|── GPIO 27` |
+
+### Jogador 2 — Porta Direita do Atari (5 canais)
+
+| Sinal Atari | Pino DB9 (P2) | GPIO do ESP32 | Diodo (faixa p/ ESP32) |
+| :--- | :---: | :---: | :--- |
+| **UP** | Pino 1 | `GPIO 18` | `P2 Pino 1 ──▶|── GPIO 18` |
+| **DOWN** | Pino 2 | `GPIO 19` | `P2 Pino 2 ──▶|── GPIO 19` |
+| **LEFT** | Pino 3 | `GPIO 21` | `P2 Pino 3 ──▶|── GPIO 21` |
+| **RIGHT** | Pino 4 | `GPIO 22` | `P2 Pino 4 ──▶|── GPIO 22` |
+| **FIRE** | Pino 6 | `GPIO 23` | `P2 Pino 6 ──▶|── GPIO 23` |
+
+### Alimentação e Sistema
+
+| Ponto na Placa do Atari | Pino no ESP32 DevKitC V4 | Observação |
+| :--- | :---: | :--- |
+| **GND** (mesmo terra do Pino 8 DB9) | `GND` | Terra comum obrigatório |
+| **+5 V** (entrada USB do console) | `5V` | Usar fonte USB ≥ 2 A |
+| *(Opcional)* LED de status externo | `GPIO 2` | `GPIO 2 ──[330 Ω]── LED ── GND` |
+| Botão `BOOT` na própria placa | `GPIO 0` | Segurar 3 s limpa controles pareados |
+
+---
+
+## 4. Circuito de Cada Canal (Repita 10 vezes)
+
 ```text
-    _________________________
-   \   5   4   3   2   1    /
-    \    9   8   7   6     /
-     \____________________/
+                                      Diodo Schottky (BAT43 / 1N5819)
+                                           ÂNODO     CÁTODO (faixa)
+   Sinal na Placa do Atari (3,3 V) ─────────▶|────────── ESP32 GPIO (OUTPUT_OPEN_DRAIN)
+
+   GND da Placa do Atari ─────────────────────────────── ESP32 GND
 ```
 
-### Vista de TRÁS (lado de solda dos fios no conector DB9 fêmea):
+- **Atenção à polaridade:** a **faixa (cátodo)** de todos os 10 diodos deve apontar **para o ESP32**!
+- **Por que funciona para combinações especiais?** Como cada GPIO aciona sua linha de forma independente em `OUTPUT_OPEN_DRAIN`, o ESP32 pode puxar simultaneamente `UP + DOWN`, `RIGHT + LEFT`, `LEFT + UP + DOWN` ou `UP + RIGHT + LEFT` sem nenhum diodo extra de matriz — os próprios 10 diodos de proteção já isolam tudo!
+
+---
+
+## 5. Referência dos Pinos DB9 na Placa (Olhando o Conector Macho de Frente)
+
 ```text
     _________________________
    \   1   2   3   4   5    /
     \    6   7   8   9     /
      \____________________/
 ```
-
-| Pino DB9 | Função Padrão Atari | Função no Projeto |
-| :---: | :--- | :--- |
-| **1** | UP (Cima) | Open-Drain via Diodo (P1 e P2) |
-| **2** | DOWN (Baixo) | Open-Drain via Diodo (P1 e P2) |
-| **3** | LEFT (Esquerda) | Open-Drain via Diodo (P1 e P2) |
-| **4** | RIGHT (Direita) | Open-Drain via Diodo (P1 e P2) |
-| **5** | Pot B / Extra | Open-Drain via Diodo (**apenas P1** — botões especiais) |
-| **6** | FIRE (Tiro) | Open-Drain via Diodo (P1 e P2) |
-| **7** | Alimentação do Console | **NÃO CONECTAR** (deixar isolado) |
-| **8** | **GND (Terra)** | **Ligar ao GND comum** (ESP32 ↔ Atari) |
-| **9** | Pot A / Extra | Open-Drain via Diodo (**apenas P1** — botões especiais) |
-
----
-
-## 4. Tabela de Ligações — DOIT ESP32 DEVKIT V4
-
-Todos os 12 GPIOs escolhidos existem tanto na versão de **30 pinos** quanto na de **38 pinos** do DOIT ESP32 DEVKIT e não interferem em boot, Flash SPI ou Serial USB.
-
-### Jogador 1 (Cabo DB9 #1 — 7 canais)
-
-| Sinal Atari | Pino DB9 (P1) | GPIO do ESP32 | Observação |
-| :--- | :---: | :---: | :--- |
-| **UP** | Pino 1 | `GPIO 32` | Direcional Cima |
-| **DOWN** | Pino 2 | `GPIO 33` | Direcional Baixo |
-| **LEFT** | Pino 3 | `GPIO 25` | Direcional Esquerda |
-| **RIGHT** | Pino 4 | `GPIO 26` | Direcional Direita |
-| **FIRE** | Pino 6 | `GPIO 27` | Tiro / Ação |
-| **AUX5** | Pino 5 | `GPIO 13` | Linha extra Flashback X |
-| **AUX9** | Pino 9 | `GPIO 4` | Linha extra Flashback X |
-| **GND** | Pino 8 | `GND` | Terra comum |
-
-### Jogador 2 (Cabo DB9 #2 — 5 canais)
-
-| Sinal Atari | Pino DB9 (P2) | GPIO do ESP32 | Observação |
-| :--- | :---: | :---: | :--- |
-| **UP** | Pino 1 | `GPIO 18` | Direcional Cima |
-| **DOWN** | Pino 2 | `GPIO 19` | Direcional Baixo |
-| **LEFT** | Pino 3 | `GPIO 21` | Direcional Esquerda |
-| **RIGHT** | Pino 4 | `GPIO 22` | Direcional Direita |
-| **FIRE** | Pino 6 | `GPIO 23` | Tiro / Ação |
-| **GND** | Pino 8 | `GND` | Terra comum |
-
-### Recursos já integrados na placa DOIT
-- **`GPIO 2`:** LED azul onboard (pisca rápido = 0 controles, pisca lento = 1 controle, aceso fixo = 2 controles).
-- **`GPIO 0`:** Botão `BOOT` onboard (segure por **3 segundos** para limpar todos os controles Bluetooth pareados).
-
----
-
-## 5. Circuito de Cada Canal (Repita 12 vezes)
-
-### Opção A — Com Diodo em Open-Drain (Padrão Atual do Firmware)
-
-```text
-                                 Diodo (BAT85 / 1N5819 / 1N4148)
-                                       ÂNODO     CÁTODO (faixa)
-   Pino DB9 (ex: Pino 1 UP) ─────────────▶|─────────── ESP32 GPIO (OUTPUT_OPEN_DRAIN)
-
-   DB9 Pino 8 (GND) ────────────────────────────────── ESP32 GND
-```
-
-- **Atenção à polaridade:** a **faixa (cátodo)** do diodo deve ficar voltada **para o pino do ESP32**!
-  - Se o diodo ficar invertido, o ESP32 não conseguirá puxar o pino do Atari para `GND` (os botões nunca vão responder).
-- **Como funciona:**
-  - Botão solto → GPIO fica em alta impedância (`HIGH` open-drain) → diodo bloqueado → Atari vê `3,3 V` (pull-up interno).
-  - Botão pressionado → GPIO vai para `LOW` (`0 V`) → corrente do pull-up do Atari flui pelo diodo para o `GND` do ESP32 → Atari lê nível `LOW` (`~0,25 V` com Schottky ou `~0,6 V` com 1N4148).
-
-### Opção B — Alternativa com Transistor NPN (se quiser usar também em Atari 2600 5 V)
-
-*(Neste caso, mude `#define DB9_DRIVER_ACTIVE_HIGH true` em [`include/config.h`](../include/config.h).)*
-
-```text
-                                     Pino do DB9 (ex: Pino 1 UP)
-                                              │
-                                              │ Coletor (C)
-                                            ┌─┴─┐
-   ESP32 GPIO ────[ 1 kΩ ]──── Base (B) ────┤NPN│  BC547 / 2N2222
-                                            └─┬─┘
-                                              │ Emissor (E)
-                                              │
-   ESP32 GND ─────────────────────────────────┴──────── DB9 Pino 8 (GND)
-```
-
----
-
-## 6. Checklist Antes de Ligar no Atari Flashback X
-
-1. Confira a **faixa (cátodo)** de todos os 12 diodos: todas devem apontar **para o ESP32**.
-2. Confirme que o **Pino 7** dos cabos DB9 está **desconectado / isolado** e que o **Pino 8 (GND)** dos dois cabos está ligado ao **GND** do ESP32.
-3. Teste na bancada antes de plugar no Atari: ligue o ESP32 no PC via USB, abra o Monitor Serial (`115200` baud) e meça com multímetro (em escala de diodo ou tensão com um resistor pull-up de 10 kΩ para 3,3 V) enquanto envia `p1 up`, `p1 fire`, etc. Durante o pulso de 300 ms, o pino DB9 deve ir para `LOW` (`~0,2–0,6 V`) e voltar a ficar aberto logo depois.
-4. Plugue os cabos DB9 no **Atari Flashback X** desligado e ligue o ESP32 e o console.
+- **Pino 1:** UP | **Pino 2:** DOWN | **Pino 3:** LEFT | **Pino 4:** RIGHT | **Pino 6:** FIRE | **Pino 8:** GND
+- **Pinos 5, 7 e 9:** não conectados.

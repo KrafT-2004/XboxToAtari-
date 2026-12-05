@@ -9,8 +9,6 @@ struct AtariPortPins {
     int8_t left;
     int8_t right;
     int8_t fire;
-    int8_t aux5;   // -1 se não conectado (ex.: Player 2)
-    int8_t aux9;   // -1 se não conectado (ex.: Player 2)
 };
 
 class AtariPort {

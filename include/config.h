@@ -3,33 +3,32 @@
 #include <Arduino.h>
 
 // ============================================================================
-// CONFIGURAÇÃO DE HARDWARE — DOIT ESP32 DEVKIT V4 (30 ou 38 pinos)
+// CONFIGURAÇÃO DE HARDWARE — ESP32 DevKitC V4 (montagem interna Flashback X)
 // ============================================================================
-// Todos os GPIOs abaixo são seguros para saída digital (sem conflito com
-// Flash 6-11, Input-Only 34-39, UART0 1/3, PSRAM 16/17 ou Strapping 0/2/5/12/15).
+// Apenas 10 GPIOs (5 para Jogador 1 + 5 para Jogador 2) — todos seguros para
+// saída digital (sem conflito com Flash 6-11, Input-Only 34-39, UART0 1/3,
+// PSRAM 16/17 ou Strapping 0/2/5/12/15).
 //
 // INTERFACE ELÉTRICA — ATARI FLASHBACK X (LÓGICA 3,3 V) COM DIODOS:
-//   Cada canal usa 1 diodo (Schottky BAT85/1N5819 recomendado, ou 1N4148)
-//   com o CÁTODO (faixa) voltado para o GPIO do ESP32 e o ÂNODO no pino DB9:
-//     DB9 Pino ────▶|──── GPIO ESP32 (OUTPUT_OPEN_DRAIN)
-//   - GPIO HIGH (Hi-Z / Open-Drain): diodo bloqueado -> botão SOLTO (zero
-//     corrente do ESP32 para o Atari, impedindo retroalimentação).
-//   - GPIO LOW (0 V): diodo conduz -> pino DB9 puxado para GND (botão ATIVO).
+//   Cada canal usa 1 diodo (Schottky BAT43/1N5819 recomendado, ou 1N4148)
+//   com o CÁTODO (faixa) voltado para o GPIO do ESP32 e o ÂNODO no Atari:
+//     Atari Sinal ────▶|──── GPIO ESP32 (OUTPUT_OPEN_DRAIN)
+//   - GPIO HIGH (Hi-Z / Open-Drain): diodo bloqueado -> botão SOLTO (impede
+//     o ESP32 de retroalimentar o Atari).
+//   - GPIO LOW (0 V): diodo conduz -> sinal puxado para GND (botão ATIVO).
 //
 // `false` = modo Open-Drain direto com diodos (PADRÃO para Flashback X 3,3 V).
-// `true`  = somente se usar driver inversor externo (NPN BC547 / PC817 / MOSFET).
+// `true`  = somente se usar driver inversor externo (NPN BC547 / PC817).
 #define DB9_DRIVER_ACTIVE_HIGH false
 
-// --- Jogador 1 (Cabo DB9 #1 — com 2 linhas extras para Pinos 5 e 9) ---
+// --- Jogador 1 (Porta Esquerda — 5 linhas padrão + combos especiais) ---
 #define P1_PIN_UP     32  // DB9 Pino 1 (Cima)
 #define P1_PIN_DOWN   33  // DB9 Pino 2 (Baixo)
 #define P1_PIN_LEFT   25  // DB9 Pino 3 (Esquerda)
 #define P1_PIN_RIGHT  26  // DB9 Pino 4 (Direita)
 #define P1_PIN_FIRE   27  // DB9 Pino 6 (Tiro / Ação)
-#define P1_PIN_AUX5   13  // DB9 Pino 5 (Linha auxiliar / Pot B / Especial)
-#define P1_PIN_AUX9    4  // DB9 Pino 9 (Linha auxiliar / Pot A / Especial)
 
-// --- Jogador 2 (Cabo DB9 #2 — 5 linhas padrão Atari) ---
+// --- Jogador 2 (Porta Direita — 5 linhas padrão) ---
 #define P2_PIN_UP     18  // DB9 Pino 1 (Cima)
 #define P2_PIN_DOWN   19  // DB9 Pino 2 (Baixo)
 #define P2_PIN_LEFT   21  // DB9 Pino 3 (Esquerda)
@@ -37,7 +36,7 @@
 #define P2_PIN_FIRE   23  // DB9 Pino 6 (Tiro / Ação)
 
 // --- Sistema / Interface da Placa ---
-#define STATUS_LED_PIN     2   // LED azul integrado no DOIT ESP32 DEVKIT
+#define STATUS_LED_PIN     2   // LED de status opcional (GPIO 2 -> 330R -> LED -> GND)
 #define PAIR_BUTTON_PIN    0   // Botão BOOT integrado (segurar 3s limpa pareamento)
 #define PAIR_HOLD_MS    3000   // Tempo (ms) segurando BOOT para esquecer controles
 
@@ -48,50 +47,36 @@
 // Zona morta do analógico esquerdo (escala Bluepad32: -511 a +512)
 #define ANALOG_DEADZONE   160
 
-// Gatilho analógico (LT/RT) mínimo para considerar pressionado (0 a 1023)
+// Gatilho analógico (RT) mínimo para considerar pressionado (0 a 1023)
 #define TRIGGER_THRESHOLD 250
 
-// Turbo Fire (botão X no Xbox): frequência em Hz (ex.: 12 Hz = 12 tiros/seg)
+// Turbo Fire (botão RB no Xbox): frequência em Hz (ex.: 12 Hz = 12 tiros/seg)
 #define TURBO_FIRE_HZ      12
-
-// Botão B do Xbox funciona como "Cima" (útil para pular em jogos de plataforma)
-#define MAP_B_TO_UP      true
 
 // Permite trocar Jogador 1 <-> Jogador 2 segurando LB + RB + View (Back)
 #define ENABLE_PLAYER_SWAP true
 
+// Mostra na Serial (115200 baud) cada mudança nas saídas (P1/P2)
+// Pode ser ligado/desligado em tempo real digitando `log on` ou `log off`.
+#define SERIAL_LOG_INPUTS_DEFAULT true
+
 // ============================================================================
-// BOTÕES ESPECIAIS DO ATARI FLASHBACK X (START, SELECT, MENU, REWIND)
+// BITS DAS LINHAS DO ATARI FLASHBACK X
 // ============================================================================
-// Cada linha do conector DB9 do Jogador 1 é representada por um bit abaixo:
 namespace AtariBit {
     constexpr uint8_t NONE  = 0x00;
-    constexpr uint8_t UP    = 1 << 0;  // DB9 Pino 1
-    constexpr uint8_t DOWN  = 1 << 1;  // DB9 Pino 2
-    constexpr uint8_t LEFT  = 1 << 2;  // DB9 Pino 3
-    constexpr uint8_t RIGHT = 1 << 3;  // DB9 Pino 4
-    constexpr uint8_t FIRE  = 1 << 4;  // DB9 Pino 6
-    constexpr uint8_t AUX5  = 1 << 5;  // DB9 Pino 5
-    constexpr uint8_t AUX9  = 1 << 6;  // DB9 Pino 9
+    constexpr uint8_t UP    = 1 << 0;  // Pino 1 (Cima)
+    constexpr uint8_t DOWN  = 1 << 1;  // Pino 2 (Baixo)
+    constexpr uint8_t LEFT  = 1 << 2;  // Pino 3 (Esquerda)
+    constexpr uint8_t RIGHT = 1 << 3;  // Pino 4 (Direita)
+    constexpr uint8_t FIRE  = 1 << 4;  // Pino 6 (Tiro)
 }
 
-// ----------------------------------------------------------------------------
-// MASCARAMENTO DOS BOTÕES ESPECIAIS (AJUSTE APÓS VALIDAR NO SEU FLASHBACK X!)
-// ----------------------------------------------------------------------------
-// O Atari Flashback X não possui esquema oficial público para os botões extras
-// (Menu, Start, Select, Rewind) do controle P1, e diferentes lotes da AtGames
-// usam combinações de pinos ou pinos 5/9/protocolo específico.
-//
-// Use o guia em `docs/BOTOES_ESPECIAIS.md` e o Modo Diagnóstico via Serial
-// (115200 baud) para confirmar exatamente qual máscara aciona cada função no
-// seu console, e ajuste as 4 constantes abaixo se necessário.
-//
-// Valores iniciais sugeridos para teste (ajuste conforme medição):
-constexpr uint8_t FBX_MASK_MENU   = AtariBit::AUX5;                    // Botão Y ou Xbox
-constexpr uint8_t FBX_MASK_REWIND = AtariBit::AUX9;                    // Botão LB ou LT
-constexpr uint8_t FBX_MASK_START  = AtariBit::AUX5 | AtariBit::FIRE;   // Botão Menu (≡)
-constexpr uint8_t FBX_MASK_SELECT = AtariBit::AUX9 | AtariBit::FIRE;   // Botão View (⧉)
-
-// Quando `true`, acionar um botão especial bloqueia direções/tiro normais no P1
-// naquele instante para evitar conflito com combinações de pinos.
-#define FBX_SPECIAL_OVERRIDES_DIRECTIONS true
+// ============================================================================
+// BOTÕES ESPECIAIS DO ATARI FLASHBACK X (MULTIPLEXADOS POR DIODOS NO P1)
+// ============================================================================
+// Combinações "impossíveis" de direcionais detectadas pela porta esquerda (P1):
+constexpr uint8_t FBX_MASK_Y    = AtariBit::RIGHT | AtariBit::LEFT;                     // Tecla Y    -> Right + Left
+constexpr uint8_t FBX_MASK_X    = AtariBit::LEFT  | AtariBit::UP    | AtariBit::DOWN;   // Tecla X    -> Left + Up + Down
+constexpr uint8_t FBX_MASK_MENU = AtariBit::UP    | AtariBit::DOWN;                     // Tecla Menu -> Up + Down
+constexpr uint8_t FBX_MASK_B    = AtariBit::UP    | AtariBit::RIGHT | AtariBit::LEFT;   // Tecla B    -> Up + Right + Left

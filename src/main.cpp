@@ -15,16 +15,14 @@
 #endif
 
 // ============================================================================
-// INSTÂNCIAS DAS 2 PORTAS DB9 (JOGADOR 1 E JOGADOR 2)
+// INSTÂNCIAS DAS 2 PORTAS ATARI (JOGADOR 1 E JOGADOR 2 — 5 LINHAS CADA)
 // ============================================================================
 static AtariPort portP1({
     P1_PIN_UP,
     P1_PIN_DOWN,
     P1_PIN_LEFT,
     P1_PIN_RIGHT,
-    P1_PIN_FIRE,
-    P1_PIN_AUX5,
-    P1_PIN_AUX9
+    P1_PIN_FIRE
 });
 
 static AtariPort portP2({
@@ -32,9 +30,7 @@ static AtariPort portP2({
     P2_PIN_DOWN,
     P2_PIN_LEFT,
     P2_PIN_RIGHT,
-    P2_PIN_FIRE,
-    -1,
-    -1
+    P2_PIN_FIRE
 });
 
 // ============================================================================
@@ -50,8 +46,9 @@ static bool swapComboLatched = false;
 static unsigned long pairButtonPressStart = 0;
 static bool pairResetTriggered = false;
 
-// Estado do Modo Diagnóstico via Serial (para mapear botões especiais do Flashback X)
+// Estado do Modo Diagnóstico e log via Serial
 static bool diagActive = false;
+static bool logInputsEnabled = SERIAL_LOG_INPUTS_DEFAULT;
 static uint8_t diagP1Mask = AtariBit::NONE;
 static uint8_t diagP2Mask = AtariBit::NONE;
 static unsigned long diagReleaseAtMs = 0;
@@ -75,6 +72,25 @@ static void printMaskBits(uint8_t mask) {
         Serial.print("NONE");
         return;
     }
+
+    // Identifica rapidamente quando a máscara corresponde a uma função especial do P1
+    if (mask == FBX_MASK_MENU) {
+        Serial.print("UP|DOWN [MENU]");
+        return;
+    }
+    if (mask == FBX_MASK_Y) {
+        Serial.print("RIGHT|LEFT [Y]");
+        return;
+    }
+    if (mask == FBX_MASK_X) {
+        Serial.print("LEFT|UP|DOWN [X]");
+        return;
+    }
+    if (mask == FBX_MASK_B) {
+        Serial.print("UP|RIGHT|LEFT [B]");
+        return;
+    }
+
     bool first = true;
     auto emit = [&](uint8_t bit, const char* name) {
         if (mask & bit) {
@@ -88,8 +104,6 @@ static void printMaskBits(uint8_t mask) {
     emit(AtariBit::LEFT,  "LEFT(P3)");
     emit(AtariBit::RIGHT, "RIGHT(P4)");
     emit(AtariBit::FIRE,  "FIRE(P6)");
-    emit(AtariBit::AUX5,  "AUX5(P5)");
-    emit(AtariBit::AUX9,  "AUX9(P9)");
 }
 
 // ============================================================================
@@ -108,10 +122,10 @@ static void onConnectedController(ControllerPtr ctl) {
                 props.product_id
             );
 
-            // Pequeno feedback tátil no controle Xbox (1 pulso para P1, 2 pulsos para P2)
+            // Feedback tátil no controle Xbox (1 pulso curto para P1, mais longo para P2)
             ctl->playDualRumble(0, (i == 0) ? 180 : 350, 0x60, 0x60);
 
-            // Se já temos 2 controles conectados, pausa novas buscas para economizar rádio
+            // Se já temos 2 controles conectados, pausa novas buscas
             if (countConnectedPlayers() >= MAX_PLAYERS) {
                 BP32.enableNewBluetoothConnections(false);
                 Serial.println("[BT] 2 jogadores conectados — novas conexões pausadas.");
@@ -138,7 +152,7 @@ static void onDisconnectedController(ControllerPtr ctl) {
 }
 
 // ============================================================================
-// TRADUÇÃO CONTROLE XBOX ONE S -> MÁSCARA DE SAÍDA ATARI DB9
+// TRADUÇÃO CONTROLE XBOX ONE S -> MÁSCARA DE SAÍDA ATARI FLASHBACK X
 // ============================================================================
 static uint8_t buildAtariMaskFromXbox(ControllerPtr ctl, bool allowSpecialButtons) {
     if (!ctl || !ctl->isConnected() || !ctl->isGamepad()) {
@@ -150,33 +164,15 @@ static uint8_t buildAtariMaskFromXbox(ControllerPtr ctl, bool allowSpecialButton
     const int32_t ax   = ctl->axisX();
     const int32_t ay   = ctl->axisY();
 
-    // 1) Botões especiais do Atari Flashback X (somente no Player 1)
+    // 1) Botões especiais do Atari Flashback X (somente na porta esquerda / P1)
+    //    Usa if/else if exclusivo para não misturar combinações de direcionais!
     if (allowSpecialButtons) {
-        const bool btnStart  = (misc & MISC_BUTTON_START) != 0;   // Menu (≡)
-        const bool btnSelect = (misc & MISC_BUTTON_SELECT) != 0;  // View (⧉)
-        const bool btnMenu   = ctl->y() || ((misc & MISC_BUTTON_SYSTEM) != 0); // Y ou botão Xbox
-        const bool btnRewind = ctl->l1() || (ctl->brake() > TRIGGER_THRESHOLD); // LB ou LT
+        const bool btnMenu = (misc & MISC_BUTTON_START) != 0;  // Tecla Menu (≡)
 
-        uint8_t specialMask = AtariBit::NONE;
-        if (btnMenu)   specialMask |= FBX_MASK_MENU;
-        if (btnRewind) specialMask |= FBX_MASK_REWIND;
-        if (btnStart)  specialMask |= FBX_MASK_START;
-        if (btnSelect) specialMask |= FBX_MASK_SELECT;
-
-        if (specialMask != AtariBit::NONE) {
-#if FBX_SPECIAL_OVERRIDES_DIRECTIONS
-            return specialMask;
-#else
-            // Continua abaixo somando às direções (caso use linhas independentes)
-            uint8_t normalMask = specialMask;
-            if ((dpad & DPAD_UP)    || ay < -ANALOG_DEADZONE) normalMask |= AtariBit::UP;
-            if ((dpad & DPAD_DOWN)  || ay >  ANALOG_DEADZONE) normalMask |= AtariBit::DOWN;
-            if ((dpad & DPAD_LEFT)  || ax < -ANALOG_DEADZONE) normalMask |= AtariBit::LEFT;
-            if ((dpad & DPAD_RIGHT) || ax >  ANALOG_DEADZONE) normalMask |= AtariBit::RIGHT;
-            if (ctl->a() || ctl->throttle() > TRIGGER_THRESHOLD) normalMask |= AtariBit::FIRE;
-            return normalMask;
-#endif
-        }
+        if (btnMenu)  return FBX_MASK_MENU;  // Up + Down
+        if (ctl->y()) return FBX_MASK_Y;     // Right + Left
+        if (ctl->x()) return FBX_MASK_X;     // Left + Up + Down
+        if (ctl->b()) return FBX_MASK_B;     // Up + Right + Left
     }
 
     // 2) Direções normais (D-Pad + Analógico Esquerdo)
@@ -185,13 +181,8 @@ static uint8_t buildAtariMaskFromXbox(ControllerPtr ctl, bool allowSpecialButton
     bool left  = (dpad & DPAD_LEFT)  != 0 || (ax < -ANALOG_DEADZONE);
     bool right = (dpad & DPAD_RIGHT) != 0 || (ax >  ANALOG_DEADZONE);
 
-#if MAP_B_TO_UP
-    if (ctl->b()) {
-        up = true;
-    }
-#endif
-
-    // Proteção contra direções opostas simultâneas durante o jogo normal
+    // Proteção contra direções opostas simultâneas durante jogo normal
+    // (evita disparar acidentalmente as combinações especiais do Flashback X!)
     if (up && down) {
         up = false;
         down = false;
@@ -201,9 +192,9 @@ static uint8_t buildAtariMaskFromXbox(ControllerPtr ctl, bool allowSpecialButton
         right = false;
     }
 
-    // 3) Tiro (A ou RT) + Turbo Fire (X)
+    // 3) Tiro (A ou RT) + Turbo Fire opcional (RB)
     bool fire = ctl->a() || (ctl->throttle() > TRIGGER_THRESHOLD);
-    if (!fire && ctl->x()) {
+    if (!fire && ctl->r1()) {
         const uint32_t halfPeriodMs = 500UL / TURBO_FIRE_HZ;
         fire = ((millis() / halfPeriodMs) % 2UL) == 0;
     }
@@ -260,16 +251,12 @@ static void updateStatusLed() {
     const unsigned long now = millis();
 
     if (diagActive) {
-        // Pisca ultra-rápido em modo diagnóstico
         digitalWrite(STATUS_LED_PIN, ((now / 100UL) % 2UL) ? HIGH : LOW);
     } else if (connected == 0) {
-        // Pisca rápido: aguardando pareamento
         digitalWrite(STATUS_LED_PIN, ((now / 250UL) % 2UL) ? HIGH : LOW);
     } else if (connected == 1) {
-        // Pisca lento: 1 controle conectado (aguardando opcionalmente o 2º)
         digitalWrite(STATUS_LED_PIN, ((now / 900UL) % 2UL) ? HIGH : LOW);
     } else {
-        // Aceso fixo: 2 controles conectados
         digitalWrite(STATUS_LED_PIN, HIGH);
     }
 }
@@ -296,25 +283,26 @@ static void checkPairResetButton() {
 }
 
 // ============================================================================
-// CONSOLE SERIAL DE DIAGNÓSTICO (TESTE DE PINOS E BOTÕES ESPECIAIS)
+// CONSOLE SERIAL DE DIAGNÓSTICO
 // ============================================================================
 static void printSerialHelp() {
-    Serial.println("\n=== CONSOLE DE DIAGNÓSTICO — ControleXboxAtari ===");
+    Serial.println("\n=== CONSOLE DE DIAGNÓSTICO — XboxToAtari ===");
     Serial.println("Comandos disponíveis (115200 baud):");
     Serial.println("  help              -> Mostra esta ajuda");
-    Serial.println("  status            -> Mostra controles conectados e máscaras atuais");
-    Serial.println("  p1 <sinal>        -> Pulsa 300ms no P1: up, down, left, right, fire, aux5, aux9");
+    Serial.println("  status            -> Mostra controles conectados e saídas atuais");
+    Serial.println("  p1 <sinal>        -> Pulsa 300ms no P1: up, down, left, right, fire");
     Serial.println("  p2 <sinal>        -> Pulsa 300ms no P2: up, down, left, right, fire");
-    Serial.println("  combo <n>         -> Testa combinações comuns no P1 (n = 1..8) por 300ms:");
-    Serial.println("                       1: UP+DOWN       2: LEFT+RIGHT");
-    Serial.println("                       3: AUX5          4: AUX9");
-    Serial.println("                       5: AUX5+FIRE     6: AUX9+FIRE");
-    Serial.println("                       7: AUX5+AUX9     8: UP+DOWN+FIRE");
-    Serial.println("  mask <hex>        -> Pulsa máscara hex arbitrária no P1 (ex: mask 0x20)");
+    Serial.println("  combo <n>         -> Pulsa 300ms uma função especial no P1:");
+    Serial.println("                       1: Menu (Up+Down)");
+    Serial.println("                       2: Y    (Right+Left)");
+    Serial.println("                       3: X    (Left+Up+Down)");
+    Serial.println("                       4: B    (Up+Right+Left)");
+    Serial.println("  mask <hex>        -> Pulsa máscara hex no P1 (bits 0..4 = U,D,L,R,F)");
     Serial.println("  hold <hex>        -> Mantém máscara hex no P1 até digitar 'release'");
     Serial.println("  release           -> Solta todos os pinos e sai do modo diagnóstico");
+    Serial.println("  log on / log off  -> Liga ou desliga o log ao vivo das teclas no terminal");
     Serial.println("  forget            -> Limpa todos os pareamentos Bluetooth salvos");
-    Serial.println("==================================================\n");
+    Serial.println("============================================\n");
 }
 
 static uint8_t parseSignalName(const String& sig) {
@@ -323,8 +311,6 @@ static uint8_t parseSignalName(const String& sig) {
     if (sig == "left")  return AtariBit::LEFT;
     if (sig == "right") return AtariBit::RIGHT;
     if (sig == "fire")  return AtariBit::FIRE;
-    if (sig == "aux5")  return AtariBit::AUX5;
-    if (sig == "aux9")  return AtariBit::AUX9;
     return AtariBit::NONE;
 }
 
@@ -356,8 +342,10 @@ static void processSerialCommand(String cmd) {
     if (cmd == "help" || cmd == "?") {
         printSerialHelp();
     } else if (cmd == "status") {
-        Serial.printf("[STATUS] Controles conectados: %u/%u | Diag: %s\n",
-                      countConnectedPlayers(), MAX_PLAYERS, diagActive ? "ON" : "OFF");
+        Serial.printf("[STATUS] Controles conectados: %u/%u | Diag: %s | Log: %s\n",
+                      countConnectedPlayers(), MAX_PLAYERS,
+                      diagActive ? "ON" : "OFF",
+                      logInputsEnabled ? "ON" : "OFF");
         for (uint8_t i = 0; i < MAX_PLAYERS; i++) {
             Serial.printf("  P%u: %s\n", i + 1,
                           (players[i] && players[i]->isConnected())
@@ -374,6 +362,12 @@ static void processSerialCommand(String cmd) {
         portP1.releaseAll();
         portP2.releaseAll();
         Serial.println("[DIAG] Todos os pinos soltos. Voltando ao modo normal.");
+    } else if (cmd == "log on") {
+        logInputsEnabled = true;
+        Serial.println("[LOG] Log ao vivo de teclas ATIVADO.");
+    } else if (cmd == "log off") {
+        logInputsEnabled = false;
+        Serial.println("[LOG] Log ao vivo de teclas DESATIVADO.");
     } else if (cmd == "forget") {
         BP32.forgetBluetoothKeys();
         BP32.enableNewBluetoothConnections(true);
@@ -381,39 +375,35 @@ static void processSerialCommand(String cmd) {
     } else if (cmd.startsWith("p1 ")) {
         uint8_t m = parseSignalName(cmd.substring(3));
         if (m == AtariBit::NONE) {
-            Serial.println("[DIAG] Sinal inválido. Use: up, down, left, right, fire, aux5, aux9");
+            Serial.println("[DIAG] Sinal inválido. Use: up, down, left, right, fire");
         } else {
             triggerDiagPulse(m, AtariBit::NONE, 300);
         }
     } else if (cmd.startsWith("p2 ")) {
         uint8_t m = parseSignalName(cmd.substring(3));
-        if (m == AtariBit::NONE || m == AtariBit::AUX5 || m == AtariBit::AUX9) {
-            Serial.println("[DIAG] Sinal inválido para P2. Use: up, down, left, right, fire");
+        if (m == AtariBit::NONE) {
+            Serial.println("[DIAG] Sinal inválido. Use: up, down, left, right, fire");
         } else {
             triggerDiagPulse(AtariBit::NONE, m, 300);
         }
     } else if (cmd.startsWith("combo ")) {
         int n = cmd.substring(6).toInt();
         static const uint8_t combos[] = {
-            AtariBit::UP | AtariBit::DOWN,                       // 1
-            AtariBit::LEFT | AtariBit::RIGHT,                    // 2
-            AtariBit::AUX5,                                      // 3
-            AtariBit::AUX9,                                      // 4
-            AtariBit::AUX5 | AtariBit::FIRE,                     // 5
-            AtariBit::AUX9 | AtariBit::FIRE,                     // 6
-            AtariBit::AUX5 | AtariBit::AUX9,                     // 7
-            AtariBit::UP | AtariBit::DOWN | AtariBit::FIRE       // 8
+            FBX_MASK_MENU,  // 1: Up + Down
+            FBX_MASK_Y,     // 2: Right + Left
+            FBX_MASK_X,     // 3: Left + Up + Down
+            FBX_MASK_B      // 4: Up + Right + Left
         };
-        if (n >= 1 && n <= 8) {
+        if (n >= 1 && n <= 4) {
             triggerDiagPulse(combos[n - 1], AtariBit::NONE, 300);
         } else {
-            Serial.println("[DIAG] Use combo 1 até 8.");
+            Serial.println("[DIAG] Use combo 1 até 4.");
         }
     } else if (cmd.startsWith("mask ") || cmd.startsWith("hold ")) {
         const bool isHold = cmd.startsWith("hold ");
         String arg = cmd.substring(5);
         arg.trim();
-        uint8_t m = static_cast<uint8_t>(strtoul(arg.c_str(), nullptr, 0)) & 0x7F;
+        uint8_t m = static_cast<uint8_t>(strtoul(arg.c_str(), nullptr, 0)) & 0x1F;
         triggerDiagPulse(m, AtariBit::NONE, isHold ? 0 : 300);
     } else {
         Serial.printf("[DIAG] Comando desconhecido: '%s'. Digite 'help'.\n", cmd.c_str());
@@ -450,7 +440,7 @@ void setup() {
     Serial.begin(115200);
     delay(200);
 
-    // 1) Inicializa portas DB9 primeiro (garante todos os botões soltos no boot)
+    // 1) Inicializa portas Atari primeiro (garante todos os botões soltos no boot)
     portP1.begin();
     portP2.begin();
 
@@ -459,8 +449,8 @@ void setup() {
     pinMode(PAIR_BUTTON_PIN, INPUT_PULLUP);
 
     Serial.println("\n==================================================");
-    Serial.println(" ControleXboxAtari — ESP32 DEVKIT V4 + Bluepad32");
-    Serial.println(" Atari Flashback X (2x DB9) <- 2x Xbox One S 1708");
+    Serial.println(" XboxToAtari — ESP32 DevKitC V4 + Bluepad32");
+    Serial.println(" Atari Flashback X (2x 5-fios) <- 2x Xbox One S");
     Serial.println("==================================================");
     Serial.printf("Bluepad32 Firmware: %s\n", BP32.firmwareVersion());
 
@@ -470,11 +460,7 @@ void setup() {
 
     // 2) Configura pilha Bluepad32
     BP32.setup(&onConnectedController, &onDisconnectedController);
-
-    // Desabilita emulação de mouse/teclado virtual (queremos apenas gamepads)
     BP32.enableVirtualDevice(false);
-
-    // Habilita pareamento automático de novos controles
     BP32.enableNewBluetoothConnections(true);
 
     printSerialHelp();
@@ -489,7 +475,6 @@ void loop() {
     checkPairResetButton();
     updateStatusLed();
 
-    // Se estiver em modo diagnóstico serial, não sobrescreve as saídas DB9
     if (diagActive) {
         delay(5);
         return;
@@ -497,14 +482,42 @@ void loop() {
 
     checkPlayerSwapCombo();
 
-    // Atualiza Jogador 1 (com suporte aos botões especiais do Flashback X)
+    // Atualiza Jogador 1 (porta esquerda — inclui combos especiais Menu/Y/X/B)
+    const uint8_t prevP1 = portP1.currentMask();
     const uint8_t p1Mask = buildAtariMaskFromXbox(players[0], true);
     portP1.writeMask(p1Mask);
+    if (logInputsEnabled && p1Mask != prevP1) {
+        Serial.print("[P1] ");
+        printMaskBits(p1Mask);
+        if (players[0] && players[0]->isConnected()) {
+            Serial.printf("  (Xbox btn=0x%04X dpad=0x%02X misc=0x%02X ax=%d ay=%d)",
+                          players[0]->buttons(),
+                          players[0]->dpad(),
+                          players[0]->miscButtons(),
+                          players[0]->axisX(),
+                          players[0]->axisY());
+        }
+        Serial.println();
+    }
 
-    // Atualiza Jogador 2 (direções + tiro + turbo)
+    // Atualiza Jogador 2 (porta direita — direções + tiro + turbo)
+    const uint8_t prevP2 = portP2.currentMask();
     const uint8_t p2Mask = buildAtariMaskFromXbox(players[1], false);
     portP2.writeMask(p2Mask);
+    if (logInputsEnabled && p2Mask != prevP2) {
+        Serial.print("[P2] ");
+        printMaskBits(p2Mask);
+        if (players[1] && players[1]->isConnected()) {
+            Serial.printf("  (Xbox btn=0x%04X dpad=0x%02X misc=0x%02X ax=%d ay=%d)",
+                          players[1]->buttons(),
+                          players[1]->dpad(),
+                          players[1]->miscButtons(),
+                          players[1]->axisX(),
+                          players[1]->axisY());
+        }
+        Serial.println();
+    }
 
-    // Loop rápido (~200 Hz) para baixa latência nos jogos de Atari
+    // Loop rápido (~200 Hz) para baixa latência
     delay(5);
 }
